@@ -4,6 +4,7 @@ import {
   BarChart3,
   Search,
   Sparkles,
+  Star,
   UserPlus,
   X,
 } from 'lucide-react';
