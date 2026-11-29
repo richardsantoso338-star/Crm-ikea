@@ -429,6 +429,7 @@
   }
 
   .glass-indicator.is-stretching {
+    will-change: translate, width;
     scale: 1.12 0.9;
     box-shadow:
       inset 1.5px 1.5px 0 -0.5px rgb(255 255 255 / 0.85),
@@ -439,6 +440,7 @@
   }
 
   .glass-indicator.is-dragging {
+    will-change: translate, width;
     transition:
       width 160ms ease,
       height 160ms ease,
@@ -458,11 +460,18 @@
     transition: none;
   }
 
+  /* ── List Virtualization via content-visibility (skips off-screen layout & paint) ── */
+  .perf-list-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 128px;
+  }
+
   /* ── Theme-Matched Scandinavian IKEA Backdrop & Gold Flecks (Bercak Emas, GPU-cached) ── */
   .ikea-theme-backdrop {
     position: absolute;
     inset: 0;
     contain: strict;
+    transform: translateZ(0);
     pointer-events: none;
     overflow: hidden;
     z-index: 0;
@@ -485,6 +494,10 @@
   .ikea-gold-flecks-layer {
     position: absolute;
     inset: 0;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    transform: translateZ(0);
     opacity: 0.9;
   }
 
@@ -526,10 +539,11 @@
     }
   }
 
-  /* ── AGSL HolographicStickerEffect-Inspired Foil Sheen ── */
+  /* ── AGSL HolographicStickerEffect-Inspired Foil Sheen (idle light, interactive on hover) ── */
   .holo-foil {
     position: relative;
     overflow: hidden;
+    contain: paint;
   }
 
   .holo-foil::before {
@@ -539,10 +553,21 @@
     z-index: 1;
     pointer-events: none;
     border-radius: inherit;
+    background: repeating-linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.03) 0px,
+      rgba(255, 255, 255, 0.03) 2px,
+      transparent 2px,
+      transparent 9px
+    );
+    opacity: 0.65;
+  }
+
+  .holo-foil:hover::before {
     background:
       radial-gradient(
         180px circle at var(--glass-mx, 35%) var(--glass-my, 25%),
-        rgba(255, 219, 0, 0.16),
+        rgba(255, 219, 0, 0.18),
         rgba(0, 88, 163, 0.1) 45%,
         rgba(125, 211, 252, 0.08) 68%,
         transparent 84%
@@ -554,11 +579,6 @@
         transparent 2px,
         transparent 9px
       );
-    opacity: 0.72;
-    transition: opacity 180ms ease;
-  }
-
-  .holo-foil:hover::before {
     opacity: 1;
   }
 

@@ -1558,28 +1558,32 @@ function AddOrEditB2bModal({
 
     if (!hasMeaningfulInput) return;
 
-    autoSaveRef.current({
-      ptName,
-      brandName,
-      industry,
-      address,
-      city,
-      country,
-      website,
-      companyPhone,
-      companyEmail,
-      npwp,
-      companySize,
-      leadSource,
-      interestedProduct,
-      businessNeeds,
-      estimatedValueText,
-      cooperationNotes,
-      assignedStaff,
-      prospectStatus,
-      initialCommunicationNote: initialNote,
-      pics,
-    });
+    const timer = window.setTimeout(() => {
+      autoSaveRef.current({
+        ptName,
+        brandName,
+        industry,
+        address,
+        city,
+        country,
+        website,
+        companyPhone,
+        companyEmail,
+        npwp,
+        companySize,
+        leadSource,
+        interestedProduct,
+        businessNeeds,
+        estimatedValueText,
+        cooperationNotes,
+        assignedStaff,
+        prospectStatus,
+        initialCommunicationNote: initialNote,
+        pics,
+      });
+    }, 650);
+
+    return () => window.clearTimeout(timer);
   }, [
     isCreate,
     ptName,

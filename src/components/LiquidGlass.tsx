@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAP_CACHE_SIZE = 48;
@@ -18,9 +18,9 @@ export interface LiquidGlassFxConfig {
 
 export const DEFAULT_GLASS_FX: LiquidGlassFxConfig = {
   refractionEnabled: true,
-  blurPx: 10,
-  refractionStrength: 40,
-  chroma: 0.45,
+  blurPx: 8,
+  refractionStrength: 28,
+  chroma: 0.4,
 };
 
 export function loadLiquidGlassFx(): LiquidGlassFxConfig {
@@ -148,11 +148,13 @@ function getSharedSvgDefs(): SVGDefsElement {
 }
 
 function buildDisplacementMap(w: number, h: number, r: number, bezel: number): string {
-  // Compute displacement map at 50% resolution (4x fewer pixels; feImage stretches smoothly)
-  const mw = Math.max(16, Math.round(w * 0.5));
-  const mh = Math.max(16, Math.round(h * 0.5));
-  const mr = Math.round(r * 0.5);
-  const mb = Math.max(1, Math.round(bezel * 0.5));
+  // Quantize to 8px buckets & compute at 35% resolution (~8x fewer pixels, higher cache hits)
+  const qw = Math.max(16, Math.round(w / 8) * 8);
+  const qh = Math.max(16, Math.round(h / 8) * 8);
+  const mw = Math.max(14, Math.round(qw * 0.35));
+  const mh = Math.max(14, Math.round(qh * 0.35));
+  const mr = Math.round(r * 0.35);
+  const mb = Math.max(1, Math.round(bezel * 0.35));
 
   const key = `${mw}x${mh}r${mr}b${mb}`;
   const cached = mapCache.get(key);
@@ -229,13 +231,22 @@ export function useLiquidGlassPointerSheen() {
     let pendingTarget: HTMLElement | null = null;
     let lastX = 0;
     let lastY = 0;
+    let rectCache = new WeakMap<HTMLElement, DOMRect>();
+
+    const invalidateRects = () => {
+      rectCache = new WeakMap<HTMLElement, DOMRect>();
+    };
 
     const flush = () => {
       rafId = 0;
       const target = pendingTarget;
       pendingTarget = null;
       if (!target || !target.isConnected) return;
-      const r = target.getBoundingClientRect();
+      let r = rectCache.get(target);
+      if (!r) {
+        r = target.getBoundingClientRect();
+        rectCache.set(target, r);
+      }
       target.style.setProperty('--glass-mx', `${lastX - r.left}px`);
       target.style.setProperty('--glass-my', `${lastY - r.top}px`);
     };
@@ -256,9 +267,13 @@ export function useLiquidGlassPointerSheen() {
     };
 
     document.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('scroll', invalidateRects, { passive: true, capture: true });
+    window.addEventListener('resize', invalidateRects, { passive: true });
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       document.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('scroll', invalidateRects, { capture: true });
+      window.removeEventListener('resize', invalidateRects);
     };
   }, []);
 }
@@ -335,6 +350,26 @@ const GOLD_FLECKS = [
   { x: 85, y: 64, s: 0.65, r: 52, o: 0.5, shape: 'dot' },
 ] as const;
 
+function buildGoldFlecksDataUri(darkTheme: boolean): string {
+  const c0 = darkTheme ? '#FFF59E' : '#FFE869';
+  const c2 = darkTheme ? '#C9A400' : '#0058A3';
+  const nodes = GOLD_FLECKS.map((f) => {
+    const opacity = (darkTheme ? f.o : f.o * 0.72).toFixed(2);
+    const shapeSvg =
+      f.shape === 'leaf'
+        ? '<path d="M-1.5,-0.5 L0.4,-1.3 L1.8,-0.2 L1.1,1.1 L-0.9,1.2 Z" fill="url(#g)"/>'
+        : f.shape === 'shard'
+        ? '<path d="M-1.3,-0.3 L0.8,-0.9 L1.4,0.4 L-0.4,0.9 Z" fill="url(#g)"/>'
+        : '<circle cx="0" cy="0" r="0.65" fill="url(#g)"/>';
+    return `<g transform="translate(${f.x} ${f.y}) rotate(${f.r}) scale(${f.s})" opacity="${opacity}">${shapeSvg}</g>`;
+  }).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c0}"/><stop offset="52%" stop-color="#FFDB00"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>${nodes}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+const GOLD_FLECKS_BG_DARK = buildGoldFlecksDataUri(true);
+const GOLD_FLECKS_BG_LIGHT = buildGoldFlecksDataUri(false);
+
 export const GoldFleckBackdrop = React.memo(function GoldFleckBackdrop({
   darkTheme = true,
   className = '',
@@ -342,7 +377,6 @@ export const GoldFleckBackdrop = React.memo(function GoldFleckBackdrop({
   darkTheme?: boolean;
   className?: string;
 }) {
-  const gradId = `ikea-gold-leaf-${useId().replace(/:/g, '')}`;
   return (
     <div
       aria-hidden="true"
@@ -350,45 +384,10 @@ export const GoldFleckBackdrop = React.memo(function GoldFleckBackdrop({
         darkTheme ? 'ikea-theme-backdrop--dark' : 'ikea-theme-backdrop--light'
       } ${className}`}
     >
-      <svg
-        className="ikea-gold-flecks-layer w-full h-full"
-        viewBox="0 0 100 100"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <defs>
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={darkTheme ? '#FFF59E' : '#FFE869'} />
-            <stop offset="52%" stopColor="#FFDB00" />
-            <stop offset="100%" stopColor={darkTheme ? '#C9A400' : '#0058A3'} />
-          </linearGradient>
-        </defs>
-        {GOLD_FLECKS.map((f, idx) => {
-          const opacity = darkTheme ? f.o : f.o * 0.72;
-          return (
-            <g
-              key={idx}
-              transform={`translate(${f.x} ${f.y}) rotate(${f.r}) scale(${f.s})`}
-              opacity={opacity}
-            >
-              {f.shape === 'leaf' && (
-                <path
-                  d="M-1.5,-0.5 L0.4,-1.3 L1.8,-0.2 L1.1,1.1 L-0.9,1.2 Z"
-                  fill={`url(#${gradId})`}
-                />
-              )}
-              {f.shape === 'shard' && (
-                <path
-                  d="M-1.3,-0.3 L0.8,-0.9 L1.4,0.4 L-0.4,0.9 Z"
-                  fill={`url(#${gradId})`}
-                />
-              )}
-              {f.shape === 'dot' && (
-                <circle cx="0" cy="0" r="0.65" fill={`url(#${gradId})`} />
-              )}
-            </g>
-          );
-        })}
-      </svg>
+      <div
+        className="ikea-gold-flecks-layer"
+        style={{ backgroundImage: darkTheme ? GOLD_FLECKS_BG_DARK : GOLD_FLECKS_BG_LIGHT }}
+      />
     </div>
   );
 });
@@ -432,13 +431,11 @@ export function useLiquidRefractRef<T extends HTMLElement>(options?: RefractOpti
     filterEl.setAttribute('color-interpolation-filters', 'sRGB');
     filterEl.innerHTML =
       '<feImage x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="map"/>' +
-      '<feGaussianBlur in="SourceGraphic" stdDeviation="2" edgeMode="duplicate" result="src"/>' +
-      '<feDisplacementMap in="src" in2="map" xChannelSelector="R" yChannelSelector="G" result="disp"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="map" xChannelSelector="R" yChannelSelector="G" result="disp"/>' +
       '<feColorMatrix in="disp" type="saturate" values="1.65"/>';
     defs.appendChild(filterEl);
 
     const feImg = filterEl.getElementsByTagName('feImage')[0];
-    const feBlur = filterEl.getElementsByTagName('feGaussianBlur')[0];
     const feDisp = filterEl.getElementsByTagName('feDisplacementMap')[0];
     const feSat = filterEl.querySelector('[type="saturate"]');
 
@@ -454,7 +451,7 @@ export function useLiquidRefractRef<T extends HTMLElement>(options?: RefractOpti
       }
 
       const cs = getComputedStyle(el);
-      const strength = strengthOpt ?? (parseFloat(cs.getPropertyValue('--glass-refraction')) || 40);
+      const strength = strengthOpt ?? (parseFloat(cs.getPropertyValue('--glass-refraction')) || 28);
       if (strength <= 0) {
         el.style.removeProperty('backdrop-filter');
         el.style.removeProperty('-webkit-backdrop-filter');
@@ -467,7 +464,6 @@ export function useLiquidRefractRef<T extends HTMLElement>(options?: RefractOpti
       if (!w || !h) return;
 
       const bezelRaw = bezelOpt ?? (parseFloat(cs.getPropertyValue('--glass-bezel')) || 20);
-      const blur = blurOpt ?? (parseFloat(cs.getPropertyValue('--glass-blur')) || 2);
       const sat = satOpt ?? (parseFloat(cs.getPropertyValue('--glass-saturation')) || 165) / 100;
 
       const rawRadius = cs.borderTopLeftRadius || '0';
@@ -484,7 +480,6 @@ export function useLiquidRefractRef<T extends HTMLElement>(options?: RefractOpti
       feImg?.setAttribute('height', String(h));
       feImg?.setAttribute('href', buildDisplacementMap(w, h, radius, bezel));
 
-      feBlur?.setAttribute('stdDeviation', String(blur));
       feDisp?.setAttribute('scale', strength.toFixed(2));
       feSat?.setAttribute('values', String(sat));
 
@@ -968,8 +963,11 @@ export function GlassDock({
   onSwapIndices?: (fromIndex: number, toIndex: number) => void;
   ariaLabel?: string;
 }) {
-  const dockRef = useLiquidRefractRef<HTMLElement>({ bezel: 18, strength: 38 });
+  const dockRef = useLiquidRefractRef<HTMLElement>({ bezel: 18, strength: 30 });
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const itemRectsRef = useRef<Array<{ left: number; right: number; center: number } | null> | null>(
+    null
+  );
   const dragRef = useRef<{
     pointerId: number | null;
     startX: number;
@@ -982,8 +980,30 @@ export function GlassDock({
     suppressClick: false,
   });
 
+  const measureDockItems = useCallback(() => {
+    itemRectsRef.current = itemRefs.current.map((el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, center: r.left + r.width / 2 };
+    });
+    return itemRectsRef.current;
+  }, []);
+
+  useEffect(() => {
+    itemRectsRef.current = null;
+  }, [items.length]);
+
+  useEffect(() => {
+    const clear = () => {
+      itemRectsRef.current = null;
+    };
+    window.addEventListener('resize', clear, { passive: true });
+    return () => window.removeEventListener('resize', clear);
+  }, []);
+
   const handlePointerDownItem = (idx: number, e: React.PointerEvent<HTMLButtonElement>) => {
     if (!onSwapIndices || e.button !== 0) return;
+    measureDockItems();
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -1001,15 +1021,16 @@ export function GlassDock({
       if (Math.abs(dx) > 20) {
         dr.suppressClick = true;
         itemRefs.current[dr.draggingIdx]?.classList.add('is-swap-active');
+        const rects = itemRectsRef.current || measureDockItems();
         for (let i = 0; i < items.length; i++) {
-          const el = itemRefs.current[i];
-          if (!el) continue;
-          const r = el.getBoundingClientRect();
+          const r = rects[i];
+          if (!r) continue;
           if (e.clientX >= r.left && e.clientX <= r.right && i !== dr.draggingIdx) {
             const from = dr.draggingIdx;
             itemRefs.current[from]?.classList.remove('is-swap-active');
             dr.draggingIdx = i;
             dr.startX = e.clientX;
+            itemRectsRef.current = null;
             onSwapIndices(from, i);
             break;
           }
@@ -1025,11 +1046,11 @@ export function GlassDock({
       const dock = dockRef.current;
       if (!dock) return;
       dock.classList.add('is-magnifying');
-      const rects = itemRefs.current.map((el) => (el ? el.getBoundingClientRect() : null));
+      const rects = itemRectsRef.current || measureDockItems();
       itemRefs.current.forEach((el, idx) => {
         const r = rects[idx];
         if (!el || !r) return;
-        const k = Math.max(0, 1 - Math.abs(clientX - (r.left + r.width / 2)) / 120);
+        const k = Math.max(0, 1 - Math.abs(clientX - r.center) / 120);
         el.style.setProperty('--glass-dock-scale', (1 + k * 0.36).toFixed(3));
         el.style.setProperty('--glass-dock-lift', `${(-k * 7).toFixed(1)}px`);
       });
@@ -1050,6 +1071,7 @@ export function GlassDock({
       window.cancelAnimationFrame(magRafRef.current);
       magRafRef.current = 0;
     }
+    itemRectsRef.current = null;
     endDockDrag();
     const dock = dockRef.current;
     if (!dock) return;
@@ -1065,6 +1087,7 @@ export function GlassDock({
     <nav
       ref={dockRef}
       aria-label={ariaLabel}
+      onPointerEnter={measureDockItems}
       onPointerMove={handlePointerMove}
       onPointerUp={endDockDrag}
       onPointerCancel={endDockDrag}
